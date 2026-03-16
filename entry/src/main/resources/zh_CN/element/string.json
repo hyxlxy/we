@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "模块描述"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "description"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "label"
+    },
+    {
+      "name": "study",
+      "value": "学习用途"
+    },
+    {
+      "name": "location_permission_reason",
+      "value": "获取天气信息需要位置权限"
+    }
+  ]
+}

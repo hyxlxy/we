@@ -1,0 +1,8 @@
+{
+  "src": [
+    "pages/Index",
+    "pages/AddCityWeatherPage",
+    "pages/WeatherPage",
+    "pages/NetworkTest"
+  ]
+}

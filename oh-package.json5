@@ -1,0 +1,11 @@
+{
+  "modelVersion": "6.0.2",
+  "description": "Weather application with fallback weather data sources",
+  "dependencies": {
+  },
+  "optionalDependencies": {
+  },
+  "devDependencies": {
+    "@ohos/hypium": "1.0.19"
+  }
+}

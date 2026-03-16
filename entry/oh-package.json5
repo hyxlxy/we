@@ -1,0 +1,27 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "Weather application entry module with fallback weather sources",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "@kit.NetworkKit": "^1.0.0",
+    "@kit.BasicServicesKit": "^1.0.0",
+    "@kit.LocationKit": "^1.0.0",
+    "@kit.AbilityKit": "^1.0.0"
+  },
+  "optionalDependencies": {
+    "@kit.WeatherServiceKit": "^1.0.0"
+  },
+  "requestPermissions": [
+    {
+      "name": "ohos.permission.INTERNET"
+      //申请网络权限
+    },
+    {
+      "name": "ohos.permission.LOCATION"
+      //申请位置权限
+    }
+  ]
+}
