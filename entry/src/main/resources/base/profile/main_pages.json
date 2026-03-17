@@ -3,6 +3,7 @@
     "pages/Index",
     "pages/AddCityWeatherPage",
     "pages/WeatherPage",
-    "pages/NetworkTest"
+    "pages/NetworkTest",
+    "viewmodel/testPage"
   ]
 }

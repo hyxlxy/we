@@ -1,179 +1,80 @@
-// 鸿蒙天气API工具类
-import { http } from '@kit.NetworkKit'
-import { BusinessError } from '@kit.BasicServicesKit'
-import { geoLocationManager } from '@kit.LocationKit'
-import { abilityAccessCtrl, bundleManager } from '@kit.AbilityKit'
-import { WeatherModel } from "../viewmodel/WeatherModel";
-import { forecasts } from "../viewmodel/forecasts";
-import { casts } from "../viewmodel/casts";
+// 天气API工具类 - 基于APISpace天气接口
+import http from '@ohos.net.http'
+import { WeatherModel } from "./WeatherModel";
+import { forecasts } from "./forecasts";
+import { casts } from "./casts";
 
-// 鸿蒙天气API响应数据接口
-interface HuaweiWeatherResponse {
-  ret: number;
-  msg: string;
-  requestid: string;
-  data: HuaweiWeatherData;
-}
-
-interface HuaweiWeatherData {
-  weather: HuaweiWeatherInfo;
-}
-
-interface HuaweiWeatherInfo {
-  windgustlevel: number;
-  windlevel: number;
-  windgustspeed: number;
-  uvindex: number;
-  visibility: number;
-  realfeel: number;
-  cloudcover: number;
-  windgustdir: string;
-  winddir: string;
-  pressure: number;
-  pressuretendency: string;
-  feeltemperatureshade: number;
-  temperature: number;
-  windspeed: number;
-  humidity: number;
-  cnweatherid: number;
-  updatetime: number;
-}
-
-// HTTP请求选项接口
-interface HttpRequestOptions {
-  method: http.RequestMethod;
-  header: HttpHeaders;
-  extraData: string;
-}
-
-// HTTP头部接口
-interface HttpHeaders {
-  'Content-Type': string;
-  'Authorization': string;
-}
-
-// Weather Service Kit接口定义（用于类型安全）
-interface WeatherServiceModule {
-  weatherService: WeatherService;
-}
-
-interface WeatherService {
-  getWeather: (request: WeatherRequest) => Promise<Weather>;
-}
-
-interface WeatherRequest {
-  location: Location;
-  limitedDatasets: string[];
-}
-
-interface Location {
-  latitude: number;
-  longitude: number;
-}
-
-interface Weather {
-  current: CurrentWeather;
-}
-
-interface CurrentWeather {
-  condition: WeatherCondition;
-  temperature: number;
-  apparentTemperature: number;
-  wind: WindInfo;
-}
-
-interface WeatherCondition {
-  description: string;
-}
-
-interface WindInfo {
-  direction: string;
-  gustDirection: string;
-  level: string;
-  gustLevel: string;
-}
-
-// HTTP API响应接口
-interface HttpWeatherResponse {
-  weather: WeatherDescription[];
-  main: TemperatureInfo;
-}
-
-interface WeatherDescription {
-  description: string;
-}
-
-interface TemperatureInfo {
+// APISpace天气API响应数据接口
+interface RealtimeWeather {
+  text: string;
   temp: number;
   feels_like: number;
+  rh: number;
+  wind_dir: string;
+  wind_speed: number;
+  wind_class: string;
+  brief: string;
+  detail: string;
+}
+
+interface WeatherLocation {
+  areacode: string;
+  name: string;
+  country: string;
+  path: string;
+}
+
+interface WeatherApiResult {
+  location: WeatherLocation;
+  realtime: RealtimeWeather;
+}
+
+interface WeatherApiResponse {
+  status: number;
+  result: WeatherApiResult;
 }
 
 class getWeatherUtil {
-  /**
-   * 发送一个URL，返回对应的数据
-   */
-  // 鸿蒙天气API配置
-  private readonly BASE_URL: string = 'https://weather-api.cloud.huawei.com/v1/weather/live/basic';
-  private readonly ACCESS_TOKEN: string = 'DgEDAEDKWAUXuslaeFjiSPMxX3pnB7rK7vJRftRhCPf2rL2JbLWFMY5MbL9CKiA6H0G+9v4EkTyYZQaLIkCq1Kz0hUoT7ZfjFDMd+w==';
-
-  // 检查Weather Service Kit是否可用
-  private isWeatherServiceKitAvailable: boolean = false;
-  
-  constructor() {
-    this.checkWeatherServiceKitAvailability();
-  }
+  // APISpace天气API配置
+  private readonly API_KEY: string = '95zymyj9wi104lsd476o4d5hsu6fc55p';
+  private readonly BASE_URL: string = 'https://eolink.o.apispace.com/456456/weather/v001/now';
 
   /**
-   * 检查Weather Service Kit是否可用
+   * 获取单个城市天气数据
    */
-  private async checkWeatherServiceKitAvailability(): Promise<void> {
-    try {
-      // 使用条件编译或运行时检查，避免直接导入
-      // 在模拟器上，Weather Service Kit不可用，所以直接设为false
-      this.isWeatherServiceKitAvailable = false;
-      console.log('Weather Service Kit可用性检查:', this.isWeatherServiceKitAvailable, '(模拟器上不可用)');
-    } catch (error) {
-      console.log('Weather Service Kit不可用，将使用备用天气数据源:', error);
-      this.isWeatherServiceKitAvailable = false;
-    }
-  }
-
-  getWeather(cityCode:number, retryCount: number = 3): Promise<WeatherModel> {
+  getWeather(cityCode: number, retryCount: number = 3): Promise<WeatherModel> {
     return new Promise(async (resolve, reject) => {
       for (let attempt = 1; attempt <= retryCount; attempt++) {
         try {
           console.log(`第${attempt}次请求天气数据，城市代码:`, cityCode);
           
-          // 检查位置权限
-          const hasLocationPermission: boolean = await this.checkLocationPermission();
-          if (!hasLocationPermission) {
-            console.log('位置权限未授权，使用模拟数据');
-            resolve(this.getMockWeatherData(cityCode));
+          // 检查网络连接
+          const networkAvailable: boolean = await this.testNetworkConnection();
+          if (!networkAvailable) {
+            console.log('网络连接不可用');
+            reject(new Error('网络连接不可用'));
             return;
           }
           
-          // 在模拟器上，Weather Service Kit不可用，直接使用备用方案
-          console.log('模拟器环境，使用备用天气数据源');
-          
-          // 备用方案：使用HTTP API获取天气数据
-          const weatherData: HttpWeatherResponse | null = await this.getWeatherViaHttp(cityCode);
-          if (weatherData) {
-            const compatibleData: WeatherModel = this.convertFromHttpResponse(weatherData, cityCode);
+          // 使用APISpace天气API获取数据
+          const weatherData: WeatherApiResponse | null = await this.getWeatherViaApiSpace(cityCode);
+          if (weatherData && weatherData.status === 0) {
+            const compatibleData: WeatherModel = this.convertFromApiSpaceResponse(weatherData, cityCode);
             resolve(compatibleData);
             return;
           }
           
-          // 如果HTTP API失败，使用模拟数据
-          console.log('HTTP天气API调用失败，使用模拟数据');
-          resolve(this.getMockWeatherData(cityCode));
+          // 如果API调用失败，抛出错误
+          console.log('APISpace天气API调用失败');
+          reject(new Error('天气API调用失败'));
           return;
           
         } catch (error) {
           console.log(`获取天气数据失败(尝试${attempt}):`, error);
           
           if (attempt === retryCount) {
-            console.log('天气API调用失败，使用模拟天气数据');
-            resolve(this.getMockWeatherData(cityCode));
+            console.log('天气API调用失败');
+            reject(new Error('天气API调用失败'));
             return;
           }
           
@@ -183,21 +84,21 @@ class getWeatherUtil {
     });
   }
 
-  async getWeathers(cityCodes:Array<number>): Promise<Array<WeatherModel>> {
+  /**
+   * 批量获取多个城市天气数据
+   */
+  async getWeathers(cityCodes: Array<number>): Promise<Array<WeatherModel>> {
     const promises: Array<Promise<WeatherModel>> = [];
     let weatherModels: Array<WeatherModel> = [];
     
     // 先测试网络连接
     const networkAvailable: boolean = await this.testNetworkConnection();
     if (!networkAvailable) {
-      console.log('网络连接不可用，使用模拟数据');
-      for (let i = 0; i < cityCodes.length; i++) {
-        weatherModels.push(this.getMockWeatherData(cityCodes[i]));
-      }
-      return weatherModels;
+      console.log('网络连接不可用');
+      throw new Error('网络连接不可用');
     }
     
-    for(let i=0;i<cityCodes.length;i++){
+    for(let i = 0; i < cityCodes.length; i++){
       promises.push(this.getWeather(cityCodes[i]))
     }
 
@@ -210,36 +111,54 @@ class getWeatherUtil {
       });
     } catch (error) {
       console.log('批量获取天气失败:', error);
-      for (let i = 0; i < cityCodes.length; i++) {
-        weatherModels.push(this.getMockWeatherData(cityCodes[i]));
-      }
+      throw new Error('批量获取天气失败');
     }
     
     return weatherModels;
   }
 
   /**
-   * 通过HTTP API获取天气数据
+   * 通过APISpace天气API获取天气数据
    */
-  private async getWeatherViaHttp(cityCode: number): Promise<HttpWeatherResponse | null> {
+  private async getWeatherViaApiSpace(regionCode: number): Promise<WeatherApiResponse | null> {
     try {
-      const request = http.createHttp();
-      const options: http.HttpRequestOptions = {
-        method: http.RequestMethod.GET,
-        connectTimeout: 10000,
-        readTimeout: 10000
-      };
+      const httpRequest = http.createHttp();
+      // 将行政区域代码转换为APISpace城市代码
+      const apiSpaceCode = this.convertToApiSpaceCode(regionCode);
+      const requestUrl = `${this.BASE_URL}?areacode=${apiSpaceCode}`;
       
-      // 使用简单的天气API作为备用方案
-      const cityName: string = this.getCityNameByCode(cityCode.toString());
-      const response = await request.request(`https://api.openweathermap.org/data/2.5/weather?q=${cityName}&appid=demo&units=metric`, options);
+      console.log('发送天气API请求:', requestUrl);
+      let response: http.HttpResponse = await httpRequest.request(requestUrl, {
+        method: http.RequestMethod.GET,
+        header: {
+          'X-APISpace-Token': this.API_KEY,
+          'Accept': 'application/json'
+        },
+        expectDataType: http.HttpDataType.OBJECT,
+        readTimeout: 10000,
+        connectTimeout: 10000
+      });
       
       if (response.responseCode === 200) {
-        return JSON.parse(response.result.toString()) as HttpWeatherResponse;
+        let data = response.result as WeatherApiResponse;
+        console.log('天气API响应成功:', data);
+        
+        if (data?.status === 0 && data?.result?.location && data?.result?.realtime) {
+          return data;
+        } else {
+          console.log('天气API返回数据格式异常:', data);
+          return null;
+        }
+      } else if (response.responseCode === 401) {
+        console.log('APISpace API Key鉴权失败，请检查API Key是否有效');
+        return null;
+      } else {
+        console.log('天气API请求失败，HTTP状态码:', response.responseCode);
+        return null;
       }
-      return null;
-    } catch (error) {
-      console.log('HTTP天气API调用失败:', error);
+    } catch (err) {
+      let error = err as Error;
+      console.log('APISpace天气API调用异常:', error.message);
       return null;
     }
   }
@@ -249,14 +168,12 @@ class getWeatherUtil {
    */
   private async testNetworkConnection(): Promise<boolean> {
     try {
-      const request = http.createHttp();
-      const options: http.HttpRequestOptions = {
+      const httpRequest = http.createHttp();
+      const result = await httpRequest.request('https://www.baidu.com', {
         method: http.RequestMethod.GET,
-        connectTimeout: 10000,
-        readTimeout: 10000
-      };
-      
-      const result = await request.request('https://www.baidu.com', options);
+        connectTimeout: 5000,
+        readTimeout: 5000
+      });
       console.log('网络连接测试结果:', result.responseCode);
       return result.responseCode === 200;
     } catch (error) {
@@ -266,62 +183,30 @@ class getWeatherUtil {
   }
 
   /**
-   * 根据城市代码获取纬度
+   * 转换APISpace API响应数据为兼容格式
    */
-  private getLatitudeByCityCode(cityCode: number): number {
-    const latitudeMap: Map<number, number> = new Map([
-      [110000, 39.9042], // 北京
-      [120000, 39.0842], // 天津
-      [310000, 31.2304], // 上海
-      [500000, 29.5630], // 重庆
-      [440300, 22.5431], // 深圳
-      [440400, 22.2707], // 珠海
-      [440600, 23.0215]  // 佛山
-    ]);
-    return latitudeMap.get(cityCode) || 39.9042; // 默认北京纬度
-  }
-
-  /**
-   * 根据城市代码获取经度
-   */
-  private getLongitudeByCityCode(cityCode: number): number {
-    const longitudeMap: Map<number, number> = new Map([
-      [110000, 116.4074], // 北京
-      [120000, 117.2010], // 天津
-      [310000, 121.4737], // 上海
-      [500000, 106.5516], // 重庆
-      [440300, 114.0579], // 深圳
-      [440400, 113.5767], // 珠海
-      [440600, 113.1214]  // 佛山
-    ]);
-    return longitudeMap.get(cityCode) || 116.4074; // 默认北京经度
-  }
-
-  /**
-   * 转换HTTP API响应数据为兼容格式
-   */
-  private convertFromHttpResponse(weatherData: HttpWeatherResponse, cityCode: number): WeatherModel {
-    const cityCodeStr: string = cityCode.toString();
-    const cityName: string = this.getCityNameByCode(cityCodeStr);
+  private convertFromApiSpaceResponse(weatherData: WeatherApiResponse, regionCode: number): WeatherModel {
+    const location = weatherData.result.location;
+    const realtime = weatherData.result.realtime;
     
     const weatherCast: casts = new casts(
       new Date().toISOString().split('T')[0],
       this.getWeekDayNumber(),
-      weatherData.weather?.[0]?.description || '晴',
-      weatherData.weather?.[0]?.description || '晴',
-      weatherData.main?.temp || 25,
-      weatherData.main?.feels_like || 20,
-      '东南风',
-      '东南风',
-      '2级',
-      '3级',
-      weatherData.main?.temp || 25,
-      weatherData.main?.feels_like || 20
+      realtime.text,
+      realtime.text,
+      realtime.temp,
+      realtime.feels_like,
+      realtime.wind_dir,
+      realtime.wind_dir,
+      realtime.wind_class,
+      realtime.wind_class,
+      realtime.temp,
+      realtime.feels_like
     );
 
     const weatherForecast: forecasts = new forecasts(
-      cityName,
-      cityCode,
+      this.getCityNameByCode(regionCode), // 使用转换后的城市名称
+      regionCode,
       [weatherCast]
     );
 
@@ -341,88 +226,131 @@ class getWeatherUtil {
   }
 
   /**
-   * 根据城市代码获取城市名称
+   * 根据行政区域代码转换为APISpace城市代码
    */
-  private getCityNameByCode(cityCode: string): string {
-    const cityMap: Map<string, string> = new Map<string, string>([
-      ['110000', '北京市'],
-      ['120000', '天津市'],
-      ['310000', '上海市'],
-      ['500000', '重庆市'],
-      ['440100', '广州市'],
-      ['440300', '深圳市'],
-      ['440400', '珠海市'],
-      ['440600', '佛山市'],
-      ['441900', '东莞市'],
-      ['441300', '惠州市'],
-      ['330100', '杭州市'],
-      ['330200', '宁波市'],
-      ['330300', '温州市'],
-      ['330400', '嘉兴市'],
-      ['330600', '绍兴市'],
-      ['330700', '金华市'],
-      ['331000', '台州市'],
-      ['320100', '南京市'],
-      ['320200', '无锡市'],
-      ['320400', '常州市'],
-      ['320500', '苏州市'],
-      ['321000', '扬州市'],
-      ['321100', '镇江市'],
-      ['510100', '成都市'],
-      ['610100', '西安市'],
-      ['420100', '武汉市'],
-      ['410100', '郑州市'],
-      ['340100', '合肥市'],
-      ['430100', '长沙市'],
-      ['360100', '南昌市'],
-      ['350100', '福州市'],
-      ['350200', '厦门市'],
-      ['350300', '莆田市'],
-      ['350500', '泉州市'],
-      ['530100', '昆明市'],
-      ['520100', '贵阳市'],
-      ['450100', '南宁市'],
-      ['460100', '海口市'],
-      ['460200', '三亚市'],
-      ['130100', '石家庄市'],
-      ['140100', '太原市'],
-      ['150100', '呼和浩特市'],
-      ['210100', '沈阳市'],
-      ['210200', '大连市'],
-      ['220100', '长春市'],
-      ['230100', '哈尔滨市'],
-      ['370100', '济南市'],
-      ['370200', '青岛市'],
-      ['370600', '烟台市'],
-      ['410300', '洛阳市']
+  private convertToApiSpaceCode(regionCode: number): string {
+    const codeMap: Map<number, string> = new Map<number, string>([
+      [110000, '101010100'], // 北京市
+      [120000, '101030100'], // 天津市
+      [310000, '101020100'], // 上海市
+      [500000, '101040100'], // 重庆市
+      [440100, '101280101'], // 广州市
+      [440300, '101280601'], // 深圳市
+      [440400, '101280701'], // 珠海市
+      [440600, '101280800'], // 佛山市
+      [441900, '101281601'], // 东莞市
+      [441300, '101280301'], // 惠州市
+      [330100, '101210101'], // 杭州市
+      [330200, '101210401'], // 宁波市
+      [330300, '101210701'], // 温州市
+      [330400, '101210301'], // 嘉兴市
+      [330600, '101210501'], // 绍兴市
+      [330700, '101210901'], // 金华市
+      [331000, '101210601'], // 台州市
+      [320100, '101190101'], // 南京市
+      [320200, '101190201'], // 无锡市
+      [320400, '101191101'], // 常州市
+      [320500, '101190401'], // 苏州市
+      [321000, '101190601'], // 扬州市
+      [321100, '101190301'], // 镇江市
+      [510100, '101270101'], // 成都市
+      [610100, '101110101'], // 西安市
+      [420100, '101200101'], // 武汉市
+      [410100, '101180101'], // 郑州市
+      [340100, '101220101'], // 合肥市
+      [430100, '101250101'], // 长沙市
+      [360100, '101240101'], // 南昌市
+      [350100, '101230101'], // 福州市
+      [350200, '101230201'], // 厦门市
+      [350300, '101230401'], // 莆田市
+      [350500, '101230501'], // 泉州市
+      [530100, '101290101'], // 昆明市
+      [520100, '101260101'], // 贵阳市
+      [450100, '101300101'], // 南宁市
+      [460100, '101310101'], // 海口市
+      [460200, '101310201'], // 三亚市
+      [130100, '101090101'], // 石家庄市
+      [140100, '101100101'], // 太原市
+      [150100, '101080101'], // 呼和浩特市
+      [210100, '101070101'], // 沈阳市
+      [210200, '101070201'], // 大连市
+      [220100, '101060101'], // 长春市
+      [230100, '101050101'], // 哈尔滨市
+      [370100, '101120101'], // 济南市
+      [370200, '101120201'], // 青岛市
+      [370600, '101120501'], // 烟台市
+      [410300, '101180901']  // 洛阳市
     ]);
-    return cityMap.get(cityCode) || `城市${cityCode}`;
+    return codeMap.get(regionCode) || '101010100'; // 默认北京
   }
 
   /**
-   * 检查位置权限
+   * 根据城市代码获取城市名称
    */
-  private async checkLocationPermission(): Promise<boolean> {
-    try {
-      const atManager = abilityAccessCtrl.createAtManager();
-      const BundleFlag = bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION;
-      const bundleInfo = bundleManager.getBundleInfoForSelfSync(BundleFlag);
-      const tokenId: number = bundleInfo.appInfo.accessTokenId;
-      const result: abilityAccessCtrl.GrantStatus = await atManager.checkAccessToken(tokenId, 'ohos.permission.LOCATION');
-      return result === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
-    } catch (error) {
-      console.log('检查位置权限失败:', JSON.stringify(error));
-      return false;
-    }
+  private getCityNameByCode(regionCode: number): string {
+    const cityMap: Map<number, string> = new Map<number, string>([
+      [110000, '北京市'],
+      [120000, '天津市'],
+      [310000, '上海市'],
+      [500000, '重庆市'],
+      [440100, '广州市'],
+      [440300, '深圳市'],
+      [440400, '珠海市'],
+      [440600, '佛山市'],
+      [441900, '东莞市'],
+      [441300, '惠州市'],
+      [330100, '杭州市'],
+      [330200, '宁波市'],
+      [330300, '温州市'],
+      [330400, '嘉兴市'],
+      [330600, '绍兴市'],
+      [330700, '金华市'],
+      [331000, '台州市'],
+      [320100, '南京市'],
+      [320200, '无锡市'],
+      [320400, '常州市'],
+      [320500, '苏州市'],
+      [321000, '扬州市'],
+      [321100, '镇江市'],
+      [510100, '成都市'],
+      [610100, '西安市'],
+      [420100, '武汉市'],
+      [410100, '郑州市'],
+      [340100, '合肥市'],
+      [430100, '长沙市'],
+      [360100, '南昌市'],
+      [350100, '福州市'],
+      [350200, '厦门市'],
+      [350300, '莆田市'],
+      [350500, '泉州市'],
+      [530100, '昆明市'],
+      [520100, '贵阳市'],
+      [450100, '南宁市'],
+      [460100, '海口市'],
+      [460200, '三亚市'],
+      [130100, '石家庄市'],
+      [140100, '太原市'],
+      [150100, '呼和浩特市'],
+      [210100, '沈阳市'],
+      [210200, '大连市'],
+      [220100, '长春市'],
+      [230100, '哈尔滨市'],
+      [370100, '济南市'],
+      [370200, '青岛市'],
+      [370600, '烟台市'],
+      [410300, '洛阳市']
+    ]);
+    return cityMap.get(regionCode) || `城市${regionCode}`;
   }
 
   /**
    * 获取模拟天气数据（用于网络不可用时）
    */
+  /*
   private getMockWeatherData(cityCode: number): WeatherModel {
     console.log('使用模拟天气数据，城市代码:', cityCode);
     
-    const cityName: string = this.getCityNameByCode(cityCode.toString());
+    const cityName: string = this.getCityNameByCode(cityCode);
     
     const weatherCast: casts = new casts(
       new Date().toISOString().split('T')[0],
@@ -452,8 +380,8 @@ class getWeatherUtil {
       [weatherForecast]
     );
   }
-
+  */
 }
 
-let getweatherUtil=new getWeatherUtil()
+let getweatherUtil = new getWeatherUtil()
 export default getweatherUtil as getWeatherUtil
